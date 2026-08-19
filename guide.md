@@ -47,7 +47,8 @@ PookieDB lets you build data-driven features entirely in the browser. Forms, das
       var instance = null;
 
       async function setup() {
-        var db = new pookiedb.constructor();
+        var db = new PookieDB();
+
         var result = await db.createDB("feedback", {
           fields: {
             text: { type: "string" },
@@ -170,7 +171,8 @@ A complete HTML page covering every operation:
       }
 
       async function setup() {
-        var db = new pookiedb.constructor();
+        var db = new PookieDB();
+
         var result = await db.createDB("students", {
           fields: {
             name: { type: "string" },

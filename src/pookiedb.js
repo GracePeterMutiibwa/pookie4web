@@ -1427,10 +1427,19 @@ class PookieDB {
         modal.appendChild(content);
         document.body.appendChild(modal);
 
-        const [markedLoaded, guideMarkdown] = await Promise.all([
+        const [markedLoaded, , guideMarkdown] = await Promise.all([
             this._injectScript(this._markedCdnUrl, 'data-pookiedb-marked'),
+            this._injectScript('https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js', 'data-pookiedb-hljs'),
             this._fetchGuide()
         ]);
+
+        if (!document.querySelector('link[data-pookiedb-hljs-css]')) {
+            const hljsCss = document.createElement('link');
+            hljsCss.rel = 'stylesheet';
+            hljsCss.href = 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css';
+            hljsCss.setAttribute('data-pookiedb-hljs-css', 'true');
+            document.head.appendChild(hljsCss);
+        }
 
         if (!markedLoaded || !guideMarkdown) {
             spinner.textContent = 'Failed to load guide. Check your internet connection.';
@@ -1461,6 +1470,18 @@ class PookieDB {
         #pookiedb-info-modal tr:nth-child(even) td { background: #fafafa; }
     `;
         document.head.appendChild(styleTag);
+
+        const renderer = new window.marked.Renderer();
+
+        renderer.code = function (code, language) {
+            const validLanguage = language && window.hljs.getLanguage(language) ? language : null;
+            const highlighted = validLanguage
+                ? window.hljs.highlight(code, { language: validLanguage }).value
+                : window.hljs.highlightAuto(code).value;
+            return '<pre><code class="hljs">' + highlighted + '</code></pre>';
+        };
+
+        window.marked.setOptions({ renderer: renderer });
 
         content.innerHTML = window.marked.parse(guideMarkdown);
     }

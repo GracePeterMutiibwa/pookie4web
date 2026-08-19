@@ -19,7 +19,7 @@ A lightweight browser database library with a Django-inspired QuerySet API. One 
 ## Quick Start
 
 ```javascript
-const db = new pookiedb.constructor();
+const db = new PookieDB();
 
 const { state, instance } = await db.createDB("mydb", {
   fields: {
