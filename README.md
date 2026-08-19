@@ -91,6 +91,10 @@ await instance.objects.count();
 await instance.objects.exists();
 await instance.objects.values("name", "score");
 await instance.objects.slice(0, 10);
+// delete all records
+await instance.objects.delete();
+
+// delete matched records
 await instance.objects.filter({ active: true }).delete();
 await instance.objects.filter({ name: "Grace" }).update({ score: 100 });
 await instance.objects.get({ name: "Grace" });
