@@ -270,6 +270,7 @@ class IndexedDBEngine extends BaseEngine {
         this._databaseName = databaseName;
         this._schema = schema;
 
+        var self = this;
         return new Promise(function (resolve) {
             const openRequest = indexedDB.open('pookiedb_' + databaseName, 1);
 
@@ -281,9 +282,9 @@ class IndexedDBEngine extends BaseEngine {
             };
 
             openRequest.onsuccess = function (event) {
-                this._db = event.target.result;
+                self._db = event.target.result;
                 resolve(true);
-            }.bind(this);
+            };
 
             openRequest.onerror = function () {
                 resolve(false);
@@ -378,6 +379,7 @@ class IndexedDBEngine extends BaseEngine {
  * OPFSEngine stores all records using the Origin Private File System API.
  * Data persists across page refreshes and is private to the origin.
  * This engine is only available in modern browsers that support the File System Access API.
+ * All write operations are serialized through a queue to prevent concurrent file access.
  */
 class OPFSEngine extends BaseEngine {
 
@@ -387,6 +389,7 @@ class OPFSEngine extends BaseEngine {
         this._schema = null;
         this._fileName = null;
         this._rootDirectory = null;
+        this._writeQueue = Promise.resolve();
     }
 
     /**
@@ -458,16 +461,19 @@ class OPFSEngine extends BaseEngine {
 
     /**
      * Inserts a record into the OPFS store using the silent key as the index.
+     * Queued to prevent concurrent writes corrupting the file.
      * @param {object} record
      * @returns {Promise<boolean>}
      */
     async insert(record) {
-        const store = await this._readStore();
-        if (store === null) {
-            return false;
-        }
-        store[record.key] = record;
-        return this._writeStore(store);
+        this._writeQueue = this._writeQueue.then(function () {
+            return this._readStore().then(function (store) {
+                if (store === null) { return false; }
+                store[record.key] = record;
+                return this._writeStore(store);
+            }.bind(this));
+        }.bind(this));
+        return this._writeQueue;
     }
 
     /**
@@ -484,31 +490,37 @@ class OPFSEngine extends BaseEngine {
 
     /**
      * Removes a record from the OPFS store by its silent key.
+     * Queued to prevent concurrent writes corrupting the file.
      * @param {string} silentKey
      * @returns {Promise<boolean>}
      */
     async remove(silentKey) {
-        const store = await this._readStore();
-        if (store === null || !store[silentKey]) {
-            return false;
-        }
-        delete store[silentKey];
-        return this._writeStore(store);
+        this._writeQueue = this._writeQueue.then(function () {
+            return this._readStore().then(function (store) {
+                if (store === null || !store[silentKey]) { return false; }
+                delete store[silentKey];
+                return this._writeStore(store);
+            }.bind(this));
+        }.bind(this));
+        return this._writeQueue;
     }
 
     /**
      * Replaces a record in the OPFS store by its silent key with the updated record.
+     * Queued to prevent concurrent writes corrupting the file.
      * @param {string} silentKey
      * @param {object} updatedRecord
      * @returns {Promise<boolean>}
      */
     async replace(silentKey, updatedRecord) {
-        const store = await this._readStore();
-        if (store === null || !store[silentKey]) {
-            return false;
-        }
-        store[silentKey] = updatedRecord;
-        return this._writeStore(store);
+        this._writeQueue = this._writeQueue.then(function () {
+            return this._readStore().then(function (store) {
+                if (store === null || !store[silentKey]) { return false; }
+                store[silentKey] = updatedRecord;
+                return this._writeStore(store);
+            }.bind(this));
+        }.bind(this));
+        return this._writeQueue;
     }
 }
 
@@ -1143,3 +1155,345 @@ class DBInstance {
         }
     }
 }
+
+/**
+ * PookieDB is the main entry point for the browser database library.
+ * It handles engine selection, fallback chain, and exposes createDB and showInfo.
+ * Link this script on your page and use window.pookiedb to access it anywhere.
+ */
+class PookieDB {
+
+    constructor() {
+        this._version = '1.0.0';
+        this._defaultEngine = 'indexeddb';
+        this._markedCdnUrl = 'https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js';
+        this._guideUrl = 'https://raw.githubusercontent.com/GracePeterMutiibwa/pookie4web/main/guide.md';
+        this._modalId = 'pookiedb-info-modal';
+    }
+
+    /**
+     * Returns the correct engine instance based on the engine name string.
+     * @param {string} engineName
+     * @returns {BaseEngine}
+     */
+    _resolveEngine(engineName) {
+        if (engineName === 'localstorage') { return new LocalStorageEngine(); }
+        if (engineName === 'opfs') { return new OPFSEngine(); }
+        if (engineName === 'wasmsqlite') { return new WASMSQLiteEngine(); }
+        if (engineName === 'inmemory') { return new InMemoryEngine(); }
+        return new IndexedDBEngine();
+    }
+
+    /**
+     * Attempts to initialize the given engine.
+     * If it fails, falls back to IndexedDB, then InMemory.
+     * Returns the initialized engine and a message indicating what happened.
+     * @param {string} engineName
+     * @param {string} databaseName
+     * @param {object} schema
+     * @returns {Promise<{engine: BaseEngine|null, engineName: string|null, message: string}>}
+     */
+    async _initializeWithFallback(engineName, databaseName, schema) {
+        const chosenEngine = this._resolveEngine(engineName);
+        const chosenInitialized = await chosenEngine.initialize(databaseName, schema);
+
+        if (chosenInitialized) {
+            return {
+                engine: chosenEngine,
+                engineName: engineName,
+                message: 'Up and ready'
+            };
+        }
+
+        if (engineName !== 'indexeddb') {
+            const indexedDbEngine = new IndexedDBEngine();
+            const indexedDbInitialized = await indexedDbEngine.initialize(databaseName, schema);
+            if (indexedDbInitialized) {
+                return {
+                    engine: indexedDbEngine,
+                    engineName: 'indexeddb',
+                    message: 'Switched to IndexedDB'
+                };
+            }
+        }
+
+        if (engineName !== 'inmemory') {
+            const inMemoryEngine = new InMemoryEngine();
+            const inMemoryInitialized = await inMemoryEngine.initialize(databaseName, schema);
+            if (inMemoryInitialized) {
+                return {
+                    engine: inMemoryEngine,
+                    engineName: 'inmemory',
+                    message: 'Switched to InMemory'
+                };
+            }
+        }
+
+        return { engine: null, engineName: null, message: 'Failed to initialize any storage engine' };
+    }
+
+    /**
+     * Validates the schema format passed to createDB.
+     * Returns an error message string if invalid, null if valid.
+     * @param {object} schema
+     * @returns {string|null}
+     */
+    _validateSchema(schema) {
+        if (!schema || typeof schema !== 'object') {
+            return 'Schema must be an object';
+        }
+        if (!schema.fields || typeof schema.fields !== 'object') {
+            return 'Schema must have a fields object';
+        }
+
+        const allowedTypes = ['number', 'string', 'boolean', 'object:array', 'object:dict'];
+
+        for (const fieldName of Object.keys(schema.fields)) {
+            if (fieldName === 'key') {
+                return 'Field name "key" is reserved by PookieDB and cannot be used';
+            }
+            const fieldDefinition = schema.fields[fieldName];
+            if (!fieldDefinition.type) {
+                return 'Field "' + fieldName + '" is missing a type';
+            }
+            if (!allowedTypes.includes(fieldDefinition.type)) {
+                return 'Field "' + fieldName + '" has an unknown type "' + fieldDefinition.type + '". Allowed types are: ' + allowedTypes.join(', ');
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Creates a new database with the given name, schema, and engine.
+     * Returns a state object and a DBInstance on success.
+     * @param {string} databaseName
+     * @param {object} schema
+     * @param {string} engine
+     * @returns {Promise<{state: object, instance: DBInstance|null}>}
+     */
+    async createDB(databaseName, schema, engine = 'indexeddb') {
+        const schemaError = this._validateSchema(schema);
+        if (schemaError) {
+            return {
+                state: { status: false, engine: null, message: schemaError },
+                instance: null
+            };
+        }
+
+        const { engine: initializedEngine, engineName, message } = await this._initializeWithFallback(
+            engine,
+            databaseName,
+            schema
+        );
+
+        if (!initializedEngine) {
+            return {
+                state: { status: false, engine: null, message: message },
+                instance: null
+            };
+        }
+
+        const instance = new DBInstance(initializedEngine, schema);
+
+        return {
+            state: { status: true, engine: engineName, message: message },
+            instance: instance
+        };
+    }
+
+    /**
+     * Injects a CDN script into the page if not already present.
+     * Returns a promise that resolves to true on load, false on error.
+     * @param {string} url
+     * @param {string} dataAttribute
+     * @returns {Promise<boolean>}
+     */
+    _injectScript(url, dataAttribute) {
+        return new Promise(function (resolve) {
+            if (document.querySelector('script[' + dataAttribute + ']')) {
+                resolve(true);
+                return;
+            }
+            const script = document.createElement('script');
+            script.src = url;
+            script.setAttribute(dataAttribute, 'true');
+            script.addEventListener('load', function () { resolve(true); });
+            script.addEventListener('error', function () { resolve(false); });
+            document.head.appendChild(script);
+        });
+    }
+
+    /**
+     * Fetches the guide markdown from the raw GitHub URL.
+     * Returns the markdown string or null if the fetch failed.
+     * @returns {Promise<string|null>}
+     */
+    async _fetchGuide() {
+        try {
+            const response = await fetch(this._guideUrl);
+            if (!response.ok) {
+                return null;
+            }
+            return await response.text();
+        } catch (fetchError) {
+            return null;
+        }
+    }
+
+    /**
+ * Builds and injects the full page info modal into the document body.
+ * Shows a spinner while marked.js and the guide are loading.
+ * Renders the markdown content once both are ready.
+ */
+    async showInfo() {
+        if (document.getElementById(this._modalId)) {
+            document.getElementById(this._modalId).style.display = 'flex';
+            return;
+        }
+
+        const modal = document.createElement('div');
+        modal.id = this._modalId;
+        modal.style.cssText = [
+            'position: fixed',
+            'inset: 0',
+            'background: #ffffff',
+            'z-index: 999999',
+            'display: flex',
+            'flex-direction: column',
+            'font-family: IBM Plex Sans, sans-serif',
+            'color: #111111',
+            'overflow: hidden'
+        ].join(';');
+
+        const header = document.createElement('div');
+        header.style.cssText = [
+            'display: flex',
+            'align-items: center',
+            'justify-content: space-between',
+            'padding: 1rem 2rem',
+            'border-bottom: 1px solid #e0e0e0',
+            'flex-shrink: 0'
+        ].join(';');
+
+        const title = document.createElement('span');
+        title.textContent = 'PookieDB - Guide';
+        title.style.cssText = 'font-size: 1rem; font-weight: 600; color: #111111;';
+
+        const closeButton = document.createElement('button');
+        closeButton.textContent = 'Close';
+        closeButton.style.cssText = [
+            'background: #ffffff',
+            'color: #111111',
+            'border: 1px solid #c0c0c0',
+            'border-radius: 0.375rem',
+            'padding: 0.375rem 1rem',
+            'font-size: 0.875rem',
+            'cursor: pointer',
+            'font-family: IBM Plex Sans, sans-serif'
+        ].join(';');
+
+        closeButton.addEventListener('click', function () {
+            modal.style.display = 'none';
+        });
+
+        header.appendChild(title);
+        header.appendChild(closeButton);
+
+        const content = document.createElement('div');
+        content.style.cssText = [
+            'flex: 1',
+            'overflow-y: auto',
+            'padding: 2rem',
+            'max-width: 52rem',
+            'width: 100%',
+            'margin: 0 auto',
+            'box-sizing: border-box'
+        ].join(';');
+
+        const spinner = document.createElement('div');
+        spinner.style.cssText = [
+            'display: flex',
+            'align-items: center',
+            'justify-content: center',
+            'height: 100%',
+            'font-size: 0.9375rem',
+            'color: #888888'
+        ].join(';');
+        spinner.textContent = 'Loading guide...';
+
+        content.appendChild(spinner);
+        modal.appendChild(header);
+        modal.appendChild(content);
+        document.body.appendChild(modal);
+
+        const [markedLoaded, guideMarkdown] = await Promise.all([
+            this._injectScript(this._markedCdnUrl, 'data-pookiedb-marked'),
+            this._fetchGuide()
+        ]);
+
+        if (!markedLoaded || !guideMarkdown) {
+            spinner.textContent = 'Failed to load guide. Check your internet connection.';
+            return;
+        }
+
+        const styleTag = document.createElement('style');
+        styleTag.textContent = `
+        #pookiedb-info-modal h1,
+        #pookiedb-info-modal h2,
+        #pookiedb-info-modal h3 { color: #111111; font-weight: 600; margin-top: 2rem; margin-bottom: 0.75rem; line-height: 1.3; }
+        #pookiedb-info-modal h1 { font-size: 1.75rem; }
+        #pookiedb-info-modal h2 { font-size: 1.375rem; }
+        #pookiedb-info-modal h3 { font-size: 1.125rem; }
+        #pookiedb-info-modal p { color: #333333; line-height: 1.8; margin-bottom: 1rem; }
+        #pookiedb-info-modal code { background: #f3f3f3; padding: 0.2rem 0.4rem; border-radius: 0.25rem; font-size: 0.875rem; font-family: IBM Plex Mono, monospace; color: #111111; }
+        #pookiedb-info-modal pre { background: #f9f9f9; border: 1px solid #e0e0e0; border-radius: 0.5rem; padding: 1.25rem; overflow-x: auto; margin-bottom: 1.5rem; }
+        #pookiedb-info-modal pre code { background: transparent; padding: 0; font-size: 0.875rem; color: #111111; }
+        #pookiedb-info-modal ul, #pookiedb-info-modal ol { color: #333333; line-height: 1.8; margin-bottom: 1rem; padding-left: 1.5rem; }
+        #pookiedb-info-modal li { margin-bottom: 0.25rem; }
+        #pookiedb-info-modal hr { border: none; border-top: 1px solid #e0e0e0; margin: 2rem 0; }
+        #pookiedb-info-modal a { color: #111111; text-decoration: underline; }
+        #pookiedb-info-modal a:hover { color: #444444; }
+        #pookiedb-info-modal strong { color: #111111; }
+        #pookiedb-info-modal table { width: 100%; border-collapse: collapse; margin-bottom: 1.5rem; font-size: 0.9rem; }
+        #pookiedb-info-modal th { background: #f3f3f3; color: #111111; font-weight: 600; padding: 0.625rem 0.875rem; text-align: left; border: 1px solid #e0e0e0; }
+        #pookiedb-info-modal td { padding: 0.625rem 0.875rem; border: 1px solid #e0e0e0; color: #333333; }
+        #pookiedb-info-modal tr:nth-child(even) td { background: #fafafa; }
+    `;
+        document.head.appendChild(styleTag);
+
+        content.innerHTML = window.marked.parse(guideMarkdown);
+    }
+
+    /**
+     * Returns a plain object describing PookieDB for programmatic use.
+     * Pass show=true to also print it to the console.
+     * @param {boolean} show
+     * @returns {object}
+     */
+    info(show = false) {
+        const infoObject = {
+            version: this._version,
+            engines: ['indexeddb', 'localstorage', 'opfs', 'wasmsqlite', 'inmemory'],
+            defaultEngine: this._defaultEngine,
+            fallbackChain: ['chosen engine', 'indexeddb', 'inmemory'],
+            fieldTypes: ['number', 'string', 'boolean', 'object:array', 'object:dict'],
+            reservedFields: ['key'],
+            responseShape: {
+                success: '{ data: <result> }',
+                error: '{ data: null, error: { message: string } }',
+                warning: '{ data: null, warning: { message: string, data: [] } }'
+            },
+            querysetMethods: {
+                chaining: ['filter', 'exclude', 'order_by'],
+                terminal: ['all', 'first', 'last', 'get', 'count', 'exists', 'delete', 'update', 'values', 'slice']
+            }
+        };
+        if (show) {
+            console.log(infoObject);
+        }
+        return infoObject;
+    }
+}
+
+window.pookiedb = new PookieDB();

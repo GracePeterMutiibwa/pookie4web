@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PookieDB - Test Suite</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: "IBM Plex Sans", sans-serif;
+        background: #ffffff;
+        color: #111111;
+        padding: 2rem;
+        min-height: 100vh;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        margin-bottom: 2.5rem;
+        padding-bottom: 1.5rem;
+        border-bottom: 1px solid #e0e0e0;
+      }
+
+      .page-logo {
+        width: 2.5rem;
+        height: 2.5rem;
+        flex-shrink: 0;
+      }
+
+      .page-title {
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: #111111;
+      }
+
+      .page-subtitle {
+        font-size: 0.875rem;
+        color: #666666;
+        margin-top: 0.2rem;
+      }
+
+      .header-actions {
+        margin-left: auto;
+        display: flex;
+        gap: 0.5rem;
+      }
+
+      .header-btn {
+        padding: 0.5rem 1.25rem;
+        background: #ffffff;
+        color: #111111;
+        border: 1px solid #c0c0c0;
+        border-radius: 0.375rem;
+        font-size: 0.875rem;
+        font-weight: 500;
+        cursor: pointer;
+        font-family: inherit;
+      }
+
+      .header-btn:hover {
+        background: #f5f5f5;
+      }
+
+      .engine-section {
+        margin-bottom: 2.5rem;
+        border: 1px solid #e0e0e0;
+        border-radius: 0.5rem;
+        overflow: hidden;
+      }
+
+      .engine-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.875rem 1.25rem;
+        background: #f9f9f9;
+        border-bottom: 1px solid #e0e0e0;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+
+      .engine-header-left {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+      }
+
+      .engine-name {
+        font-size: 0.9375rem;
+        font-weight: 600;
+        color: #111111;
+      }
+
+      .engine-status {
+        font-size: 0.75rem;
+        color: #888888;
+      }
+
+      .engine-status.ready {
+        color: #111111;
+        font-weight: 500;
+      }
+
+      .engine-status.failed {
+        color: #888888;
+      }
+
+      .clear-btn {
+        padding: 0.375rem 0.875rem;
+        background: #ffffff;
+        color: #111111;
+        border: 1px solid #c0c0c0;
+        border-radius: 0.375rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        cursor: pointer;
+        font-family: inherit;
+      }
+
+      .clear-btn:hover {
+        background: #f5f5f5;
+      }
+
+      .clear-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+
+      .engine-body {
+        padding: 1.25rem;
+      }
+
+      .ops-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+      }
+
+      .op-btn {
+        padding: 0.5rem 1rem;
+        background: #ffffff;
+        color: #111111;
+        border: 1px solid #c0c0c0;
+        border-radius: 0.375rem;
+        font-size: 0.8125rem;
+        font-weight: 500;
+        cursor: pointer;
+        font-family: inherit;
+        transition: background 0.1s;
+      }
+
+      .op-btn:hover {
+        background: #f5f5f5;
+      }
+
+      .op-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+
+      .result-label {
+        font-size: 0.75rem;
+        color: #888888;
+        margin-bottom: 0.375rem;
+        font-weight: 500;
+      }
+
+      .result-box {
+        background: #f9f9f9;
+        border: 1px solid #e0e0e0;
+        border-radius: 0.375rem;
+        padding: 1rem;
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 0.8125rem;
+        color: #333333;
+        white-space: pre-wrap;
+        word-break: break-all;
+        min-height: 3rem;
+        max-height: 20rem;
+        overflow-y: auto;
+        line-height: 1.6;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="page-header">
+      <img
+        class="page-logo"
+        src="https://gracepeter.clearnique.com/assets/icons/favicon.svg"
+        alt="PookieDB"
+      />
+      <div>
+        <div class="page-title">PookieDB Test</div>
+        <div class="page-subtitle">All engines, all operations</div>
+      </div>
+      <div class="header-actions">
+        <button class="header-btn" id="show-info-btn">Show Guide</button>
+        <button class="header-btn" id="refresh-btn">Refresh Page</button>
+      </div>
+    </header>
+
+    <div id="engines-container"></div>
+
+    <script src="./src/pookiedb.js"></script>
+    <script>
+      var ENGINES = [
+        "indexeddb",
+        "localstorage",
+        "opfs",
+        "wasmsqlite",
+        "inmemory",
+      ];
+
+      var SCHEMA = {
+        fields: {
+          name: { type: "string" },
+          score: { type: "number", default: 0 },
+          passed: { type: "boolean", default: false },
+          tags: { type: "object:array", default: [] },
+          meta: { type: "object:dict", default: {} },
+        },
+      };
+
+      var SAMPLE_RECORDS = [
+        {
+          name: "Grace",
+          score: 95,
+          passed: true,
+          tags: ["js", "python"],
+          meta: { level: "senior" },
+        },
+        {
+          name: "Peter",
+          score: 72,
+          passed: true,
+          tags: ["java"],
+          meta: { level: "mid" },
+        },
+        {
+          name: "Alice",
+          score: 45,
+          passed: false,
+          tags: ["css"],
+          meta: { level: "junior" },
+        },
+      ];
+
+      var OPS = [
+        { label: "Store Records", id: "store" },
+        { label: "all()", id: "all" },
+        { label: "filter()", id: "filter" },
+        { label: "exclude()", id: "exclude" },
+        { label: "get()", id: "get" },
+        { label: "first()", id: "first" },
+        { label: "last()", id: "last" },
+        { label: "count()", id: "count" },
+        { label: "exists()", id: "exists" },
+        { label: "order_by()", id: "order_by" },
+        { label: "values()", id: "values" },
+        { label: "slice()", id: "slice" },
+        { label: "update()", id: "update" },
+        { label: "delete()", id: "delete" },
+      ];
+
+      function formatResult(result) {
+        return JSON.stringify(result, null, 2);
+      }
+
+      function clearDB(instance) {
+        return instance.objects.all().then(function (result) {
+          if (result.error) {
+            return result;
+          }
+          if (!result.data || result.data.length === 0) {
+            return { data: "DB is already empty" };
+          }
+          return Promise.all(
+            result.data.map(function (record) {
+              return instance.objects.filter({ name: record.name }).delete();
+            }),
+          ).then(function () {
+            return { data: "DB cleared" };
+          });
+        });
+      }
+
+      function runOp(instance, opId) {
+        var objects = instance.objects;
+        switch (opId) {
+          case "store":
+            return Promise.all(
+              SAMPLE_RECORDS.map(function (record) {
+                return instance.store(record);
+              }),
+            );
+          case "all":
+            return objects.all();
+          case "filter":
+            return objects.filter({ passed: false }).all();
+          case "exclude":
+            return objects.exclude({ passed: false }).all();
+
+          case "get":
+            return objects.filter({ name: "Grace" }).first();
+          case "first":
+            return objects.filter({ passed: true }).first();
+          case "last":
+            return objects.filter({ passed: true }).last();
+          case "count":
+            return objects.count();
+          case "exists":
+            return objects.filter({ name: "Alice" }).exists();
+          case "order_by":
+            return objects.order_by("-score").all();
+          case "values":
+            return objects.values("name", "score");
+          case "slice":
+            return objects.slice(0, 2);
+          case "update":
+            return objects
+              .filter({ name: "Alice" })
+              .update({ score: 80, passed: true });
+          case "delete":
+            return objects.filter({ name: "Peter" }).delete();
+          default:
+            return Promise.resolve({ error: { message: "Unknown operation" } });
+        }
+      }
+
+      function buildEngineSection(engineName) {
+        var section = document.createElement("div");
+        section.className = "engine-section";
+
+        var header = document.createElement("div");
+        header.className = "engine-header";
+
+        var headerLeft = document.createElement("div");
+        headerLeft.className = "engine-header-left";
+
+        var nameEl = document.createElement("div");
+        nameEl.className = "engine-name";
+        nameEl.textContent = engineName;
+
+        var statusEl = document.createElement("div");
+        statusEl.className = "engine-status";
+        statusEl.textContent = "Initializing...";
+
+        headerLeft.appendChild(nameEl);
+        headerLeft.appendChild(statusEl);
+
+        var clearBtn = document.createElement("button");
+        clearBtn.className = "clear-btn";
+        clearBtn.textContent = "Clear DB";
+        clearBtn.disabled = true;
+
+        header.appendChild(headerLeft);
+        header.appendChild(clearBtn);
+
+        var body = document.createElement("div");
+        body.className = "engine-body";
+
+        var opsGrid = document.createElement("div");
+        opsGrid.className = "ops-grid";
+
+        var resultLabel = document.createElement("div");
+        resultLabel.className = "result-label";
+        resultLabel.textContent = "Result";
+
+        var resultBox = document.createElement("div");
+        resultBox.className = "result-box";
+        resultBox.textContent = "Run an operation to see results here.";
+
+        var buttons = [];
+
+        OPS.forEach(function (op) {
+          var btn = document.createElement("button");
+          btn.className = "op-btn";
+          btn.textContent = op.label;
+          btn.disabled = true;
+          btn.setAttribute("data-op", op.id);
+          opsGrid.appendChild(btn);
+          buttons.push(btn);
+        });
+
+        body.appendChild(opsGrid);
+        body.appendChild(resultLabel);
+        body.appendChild(resultBox);
+        section.appendChild(header);
+        section.appendChild(body);
+
+        var db = new pookiedb.constructor();
+
+        db.createDB("test_" + engineName, SCHEMA, engineName).then(
+          function (response) {
+            var state = response.state;
+            var instance = response.instance;
+
+            if (!state.status) {
+              statusEl.textContent = "Failed: " + state.message;
+              statusEl.className = "engine-status failed";
+              resultBox.textContent = formatResult(state);
+              return;
+            }
+
+            statusEl.textContent = state.message + " (" + state.engine + ")";
+            statusEl.className = "engine-status ready";
+
+            clearDB(instance).then(function () {
+              clearBtn.disabled = false;
+
+              clearBtn.addEventListener("click", function () {
+                resultBox.textContent = "Clearing DB...";
+                clearDB(instance).then(function (result) {
+                  resultBox.textContent = formatResult(result);
+                });
+              });
+
+              buttons.forEach(function (btn) {
+                btn.disabled = false;
+                btn.addEventListener("click", function () {
+                  var opId = btn.getAttribute("data-op");
+                  resultBox.textContent = "Running " + opId + "...";
+                  runOp(instance, opId)
+                    .then(function (result) {
+                      resultBox.textContent = formatResult(result);
+                    })
+                    .catch(function (error) {
+                      resultBox.textContent = formatResult({
+                        error: { message: error.message },
+                      });
+                    });
+                });
+              });
+            });
+          },
+        );
+
+        return section;
+      }
+
+      function init() {
+        var container = document.getElementById("engines-container");
+        ENGINES.forEach(function (engineName) {
+          container.appendChild(buildEngineSection(engineName));
+        });
+
+        document
+          .getElementById("show-info-btn")
+          .addEventListener("click", function () {
+            window.pookiedb.showInfo();
+          });
+
+        document
+          .getElementById("refresh-btn")
+          .addEventListener("click", function () {
+            window.location.reload();
+          });
+      }
+
+      init();
+    </script>
+  </body>
+</html>
